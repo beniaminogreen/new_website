@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IV exclusion restriction sensitivity</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <h1>IV Exclusion Restriction Sensitivity Analysis</h1>
+
+  <p>Translates from direct effect of instrument to partial R-squared value for Exclusion Restriction. Assumes Instrument Exogeneity</p>
+
+<hr>
+
+  <p><label for="covariance">Enter the covariance matrix (W, Z, Y), after residualizing on observed controls:</label></p>
+  <textarea id="covariance" rows="3" cols="36" spellcheck="false">1, 0.3, 0.15
+0.3, 1, 0.25
+0.15, 0.25, 1</textarea>
+  <p><label for="cap">Maximum R² of Z with U conditional on W:</label>
+    <input id="cap" type="number" min="0" max="0.999999" step="0.01" value="0.95"></p>
+
+  <p>First-stage coefficient: <output id="firstStage"></output><br>
+  Reduced-form coefficient: <output id="reducedForm"></output><br>
+  IV estimate: <output id="ivEstimate"></output></p>
+
+  <p><label for="limit">Maximum absolute direct effect on slider:</label>
+    <input id="limit" type="number" min="0" step="any" value="0.3"></p>
+  <p><label for="direct">Direct effect of W on Y (δ):</label>
+    <input id="direct" type="range" min="-0.3" max="0.3" step="any" value="0">
+    <input id="directNumber" type="number" step="any" value="0"></p>
+  <p><button id="noViolation" type="button">No violation (δ = 0)</button>
+    <button id="nullEffect" type="button">Set true effect to zero</button></p>
+
+  <p id="error" role="status"></p>
+
+  <table>
+    <thead><tr><th>Quantity</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>IV estimate</td><td><output id="ivComparison"></output></td></tr>
+      <tr><td>Implied true effect (τ)</td><td><output id="tau"></output></td></tr>
+      <tr><td>IV bias (IV estimate − τ)</td><td><output id="bias"></output></td></tr>
+      <tr><td>Minimum exclusion violation for this signed bias</td><td><output id="signedR2"></output></td></tr>
+      <tr><td>Exogenous-IV RV for this absolute bias</td><td><output id="rvBias"></output></td></tr>
+      <tr><td>Minimum exclusion violation to set τ = 0</td><td><output id="rvNull"></output></td></tr>
+    </tbody>
+  </table>
+  <p id="feasibility" role="status"></p>
+  <p>Assumes instrument exogeneity. </p>
+
+<script>
+(() => {
+  'use strict';
+  const el = id => document.getElementById(id);
+  const outputIds = ['firstStage', 'reducedForm', 'ivEstimate', 'ivComparison',
+    'tau', 'bias', 'signedR2', 'rvBias', 'rvNull'];
+  const fmt = x => Number.isFinite(x) ? Number(x.toPrecision(6)).toString() : '—';
+  const pct = x => x === null ? 'Infeasible' : fmt(100 * x) + '%';
+  const set = (id, value) => { el(id).textContent = value; };
+  let model = null;
+
+  function parseCovariance(text) {
+    const values = text.trim().split(/[\s,;]+/).map(Number);
+    if (values.length !== 9 || values.some(x => !Number.isFinite(x))) {
+      throw new Error('Enter exactly nine finite numbers in a 3 × 3 covariance matrix.');
+    }
+    const [vW, wz, wy, zw, vZ, zy, yw, yz, vY] = values;
+    if (vW <= 0 || vZ <= 0 || vY <= 0) throw new Error('Variances must be positive.');
+    const symmetric = (x, y, scale) => Math.abs(x - y) <= 1e-8 * scale;
+    if (!symmetric(wz, zw, Math.sqrt(vW * vZ)) ||
+        !symmetric(wy, yw, Math.sqrt(vW * vY)) ||
+        !symmetric(zy, yz, Math.sqrt(vZ * vY))) {
+      throw new Error('The covariance matrix must be symmetric.');
+    }
+    const cWZ = (wz + zw) / 2;
+    const cWY = (wy + yw) / 2;
+    const cZY = (zy + yz) / 2;
+    const pi = cWZ / vW;
+    const gamma = cWY / vW;
+    const A = vZ - cWZ ** 2 / vW; // Var(Z | W), linear residual
+    const B = vY - cWY ** 2 / vW; // Var(Y | W), linear residual
+    const C = cZY - cWZ * cWY / vW; // Cov(Z,Y | W), linear residuals
+    const S = A > 0 ? B - C ** 2 / A : NaN; // Var(Y | W,Z)
+    if (!(A > 0 && B > 0 && S > 0)) {
+      throw new Error('The covariance matrix must be positive definite.');
+    }
+    if (cWZ === 0) throw new Error('The first stage must be nonzero.');
+    const iv = gamma / pi;
+    if (!Number.isFinite(iv)) throw new Error('The first stage is numerically too small.');
+    return { vW, vZ, vY, pi, gamma, A, B, C, S, iv };
+  }
+
+  // Under Cov(W,U)=0 and Var(U)=1, fix tau and s = R²(Z~U|W).
+  // The structural error variance is determined by the observed covariance
+  // matrix, tau and s. A negative variance means no compatible model.
+  function minExclusionR2(m, delta, cap) {
+    const { vW, pi, gamma, A, C, S } = m;
+    const tau = (gamma - delta) / pi;
+    const mismatch = (C - tau * A) / Math.sqrt(A);
+    const D = mismatch ** 2;
+    let sigma2;
+    if (cap === 0) {
+      // No treatment confounding: tau must equal the coefficient of Z in Y~W+Z.
+      if (D > 1e-12 * S) return null;
+      sigma2 = S;
+    } else {
+      sigma2 = S - ((1 - cap) / cap) * D;
+      if (sigma2 < -1e-10 * S) return null;
+      sigma2 = Math.max(0, sigma2);
+    }
+    // Residual variance of W after projection on Z and U.
+    const residualW = vW * A * (1 - cap) / (pi ** 2 * vW + A * (1 - cap));
+    const numerator = delta ** 2 * residualW;
+    // With zero residual outcome variance the partial R² is undefined.
+    if (numerator + sigma2 === 0) return null;
+    return numerator / (numerator + sigma2);
+  }
+
+  function absoluteBiasRV(m, delta, cap) {
+    const d = Math.abs(delta);
+    const possibilities = [minExclusionR2(m, d, cap), minExclusionR2(m, -d, cap)]
+      .filter(x => x !== null);
+    return possibilities.length ? Math.min(...possibilities) : null;
+  }
+
+  function readCap() {
+    const raw = el('cap').value;
+    const cap = Number(raw);
+    if (raw === '' || !Number.isFinite(cap) || cap < 0 || cap >= 1) {
+      throw new Error('The treatment-confounding cap must be in [0, 1).');
+    }
+    return cap;
+  }
+
+  function update() {
+    try {
+      model = parseCovariance(el('covariance').value);
+      const cap = readCap();
+      const raw = el('directNumber').value;
+      const delta = Number(raw);
+      if (raw === '' || !Number.isFinite(delta)) throw new Error('Enter a finite direct effect.');
+      const m = model;
+      const tau = (m.gamma - delta) / m.pi;
+      const bias = delta / m.pi;
+      const q = minExclusionR2(m, delta, cap);
+      set('firstStage', fmt(m.pi));
+      set('reducedForm', fmt(m.gamma));
+      set('ivEstimate', fmt(m.iv));
+      set('ivComparison', fmt(m.iv));
+      set('tau', fmt(tau));
+      set('bias', fmt(bias));
+      set('signedR2', pct(q));
+      set('rvBias', pct(absoluteBiasRV(m, delta, cap)));
+      set('rvNull', pct(minExclusionR2(m, m.gamma, cap)));
+      set('error', '');
+      set('feasibility', q === null ?
+        'The implied τ is an algebraic value, but is not compatible with the observed covariance matrix and the specified cap (or has undefined partial R²).' : '');
+    } catch (e) {
+      model = null;
+      outputIds.forEach(id => set(id, '—'));
+      set('feasibility', '');
+      set('error', e.message);
+    }
+  }
+
+  function setLimit(limit) {
+    el('limit').value = String(limit);
+    el('direct').min = String(-limit);
+    el('direct').max = String(limit);
+  }
+
+  function setDelta(delta) {
+    if (!Number.isFinite(delta)) return;
+    const limit = Number(el('limit').value);
+    if (Math.abs(delta) > limit || !(limit > 0)) {
+      setLimit(Math.max(Math.abs(delta) * 1.2, 0.001));
+    }
+    el('direct').value = String(delta);
+    el('directNumber').value = String(delta);
+    update();
+  }
+
+  el('covariance').addEventListener('input', () => {
+    try {
+      const m = parseCovariance(el('covariance').value);
+      const delta = Number(el('directNumber').value) || 0;
+      setLimit(Math.max(2 * Math.abs(m.gamma), 0.1 * Math.sqrt(m.vY / m.vW), Math.abs(delta)));
+      el('direct').value = String(delta);
+    } catch (_) { /* update reports invalid covariance */ }
+    update();
+  });
+  el('cap').addEventListener('input', update);
+  el('direct').addEventListener('input', () => {
+    el('directNumber').value = el('direct').value;
+    update();
+  });
+  el('directNumber').addEventListener('input', () => {
+    const raw = el('directNumber').value;
+    if (raw === '' || !Number.isFinite(Number(raw))) { update(); return; }
+    const delta = Number(raw);
+    const limit = Number(el('limit').value);
+    if (Math.abs(delta) > limit || !(limit > 0)) setLimit(Math.max(Math.abs(delta) * 1.2, 0.001));
+    el('direct').value = raw;
+    update();
+  });
+  el('limit').addEventListener('change', () => {
+    const limit = Number(el('limit').value);
+    if (!(limit > 0 && Number.isFinite(limit))) {
+      setLimit(Number(el('direct').max));
+      return;
+    }
+    setLimit(limit);
+    setDelta(Math.max(-limit, Math.min(limit, Number(el('directNumber').value) || 0)));
+  });
+  el('noViolation').addEventListener('click', () => setDelta(0));
+  el('nullEffect').addEventListener('click', () => {
+    if (model !== null) setDelta(model.gamma);
+  });
+  update();
+})();
+</script>
+</body>
+</html>
