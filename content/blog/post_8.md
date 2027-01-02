@@ -39,4 +39,4 @@ Great film about a painter sent to paint a wedding portrait for a noblewoman liv
 
 ## Anatomy of a Fall 
 
-Loved this film. Sandra Hüller gives an amazing performance as Sandra Voyter, a mother accused of pushing her husband off the balcony of their French chalet.  Very verisimilitudinous. I like the ambiguous ending, but the French trial system seems absolutely cartoonish -  if this is anything like reality, you should never commit or even be suspected of a crime in France.  Watch the movie and you'll see what I mean. 
+Loved this film. Sandra Hüller gives an amazing performance as Sandra Voyter, a mother accused of pushing her husband off the balcony of their French chalet.  I like the ambiguous ending, but the French trial system seems absolutely cartoonish -  if this is anything like reality, you should never commit or even be suspected of a crime in France.  Watch the movie and you'll see what I mean. 
